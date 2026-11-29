@@ -82,13 +82,25 @@ export async function verifyWindowsShell(app, page, project, { firstStart = fals
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await page.keyboard.press('Escape');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
-  // The graph is one step away: an icon of the row, else an entry behind "More".
+  // The graph is an icon of the row, behind "More" in Extended/pre-9.0 builds, or reached via Control+G
+  // in 9.0's default mode where "More" opens Usage and History as menuitemradio entries.
   const graph = navigation.getByRole('button', { name: /^Graph(?:,|\s|$)/ });
   if (await graph.count() > 0) {
     await graph.click();
   } else {
     await more.click();
-    await page.getByRole('menuitem', { name: /^Graph(?:,|\s|$)/ }).click();
+    const graphItem = page.getByRole('menuitem', { name: /^Graph(?:,|\s|$)/ })
+      .or(page.getByRole('menuitemradio', { name: /^Graph(?:,|\s|$)/ }));
+    if (await graphItem.count() > 0) {
+      await graphItem.click();
+    } else {
+      await page.getByRole('menuitemradio', { name: /^Usage(?:,|\s|$)/ }).click();
+      await expect(page.locator('.usage')).toBeVisible();
+      await back.click();
+      await expect(oneStepBack).toBeVisible();
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      await page.keyboard.press('Control+g');
+    }
   }
   await expect(page.locator('.graph-view')).toBeVisible();
   await back.click();
