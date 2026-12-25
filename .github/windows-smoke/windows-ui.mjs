@@ -27,11 +27,92 @@ export async function verifyWindowsShell(app, page, project, { firstStart = fals
   await assertHiddenMenu();
   // Rebuilding the native menu after a language change must not restore its row.
   await page.evaluate(() => window.aycode.updateSettings({ locale: 'de' }));
-  await expect(page.getByRole('navigation', { name: 'Bereiche', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('navigation', { name: 'Arbeitsbereich-Navigation', exact: true })
+      .or(page.getByRole('navigation', { name: 'Bereiche', exact: true })),
+  ).toBeVisible();
   await assertHiddenMenu();
   await page.evaluate(() => window.aycode.updateSettings({ locale: 'en' }));
 
-  const navigation = page.getByRole('navigation', { name: 'Areas', exact: true });
+  const unifiedNavigation = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
+  const legacyNavigation = page.getByRole('navigation', { name: 'Areas', exact: true });
+  await expect(unifiedNavigation.or(legacyNavigation)).toBeVisible();
+
+  if (await unifiedNavigation.count() > 0) {
+    // Since 9.2.0 the unified workspace keeps calm Aylinge mode by default and places Code Mode
+    // (Projects, Graph shortcut) behind the workspace menu / Settings → General toggle.
+    const more = unifiedNavigation.getByRole('button', { name: 'More', exact: true });
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await more.click();
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    const projectsMenuItem = page.getByRole('menuitem', { name: 'Projects', exact: true });
+    if (await projectsMenuItem.count() === 0) {
+      await page.keyboard.press('Escape');
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      await unifiedNavigation.getByTestId('work-bot-rail-workspace').click();
+      await page.getByTestId('work-bot-rail-quick-coding').click();
+      const codingSwitch = page.getByRole('switch', { name: 'Enable Code Mode', exact: true });
+      await expect(codingSwitch).toBeVisible();
+      if (await codingSwitch.getAttribute('aria-checked') !== 'true') {
+        await codingSwitch.click();
+      }
+      await expect(codingSwitch).toHaveAttribute('aria-checked', 'true');
+      await page.keyboard.press('Escape');
+      await expect(codingSwitch).toBeHidden();
+      await more.click();
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
+    }
+    await projectsMenuItem.click();
+    await expect(page.locator('.projects')).toBeVisible();
+    await expect(page.locator('.project-row').first()).toBeVisible();
+
+    const startChat = async () => {
+      await page.locator('.project-row').getByRole('button', { name: `Open ${project.name}`, exact: true }).click();
+      await expect(page.locator('.project-page h1')).toHaveText(project.name);
+      await page.locator('.project-page__head').getByRole('button', { name: 'New chat', exact: true }).click();
+    };
+    const sidebar = page.getByTestId('work-bot-sidebar');
+    const back = sidebar.getByRole('button', { name: 'Back', exact: true });
+    const composer = page.getByRole('textbox', { name: 'What shall we start with?', exact: true });
+
+    await startChat();
+    await expect(composer).toBeFocused();
+    await composer.fill('Local Windows navigation fixture. Do not send.');
+    await back.click();
+    await expect(page.locator('.project-page')).toBeVisible();
+    await page.locator('.project-page__back').click();
+    await expect(page.locator('.projects')).toBeVisible();
+    await startChat();
+    await expect(composer).toHaveValue('Local Windows navigation fixture. Do not send.');
+
+    // Windows' real Control shortcut must still hide and restore the sidebar, and
+    // Alt+Left belongs to navigation only after the text field relinquishes focus.
+    await page.keyboard.press('Control+b');
+    await expect(sidebar).toBeHidden();
+    await page.keyboard.press('Control+b');
+    await expect(sidebar).toBeVisible();
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.locator('.project-page')).toBeVisible();
+
+    // "More" opens and closes its areas, and Control+G opens the Graph view.
+    await more.click();
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('Control+g');
+    await expect(page.locator('.graph-view')).toBeVisible();
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.locator('.project-page')).toBeVisible();
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await assertHiddenMenu();
+    return { firstStart, hiddenNativeMenu: true, languageMenuRebuild: true,
+      directProjectChat: true, draftPreserved: true, backButton: true,
+      controlSidebarShortcut: true, altLeftNavigation: true, discoverableGraph: true };
+  }
+
+  const navigation = legacyNavigation;
   await expect(navigation).toBeVisible();
   // The areas behind "More": a menu since 7.4.10 ("More areas"), a group before ("More sections").
   const more = navigation.getByRole('button', { name: /^More (?:areas|sections)/ });
