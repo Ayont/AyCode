@@ -178,7 +178,7 @@ try {
   let appShotCapture = false;
   if (needsAppShot(expected.version)) {
     phase = 'packaged AppShot helper';
-    const output = execFileSync(process.execPath, [fileURLToPath(new URL('./appshot-probe.mjs', import.meta.url)), unpacked, join(root, 'appshot-evidence')], { env: cleanEnv, encoding: 'utf8', timeout: 75_000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 });
+    const output = execFileSync(process.execPath, [fileURLToPath(new URL('./appshot-probe.mjs', import.meta.url)), unpacked, join(root, 'appshot-evidence'), expected.version], { env: cleanEnv, encoding: 'utf8', timeout: 75_000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 });
     const result = JSON.parse(output.trim());
     if (result.status !== 'passed') throw new Error('Packaged AppShot helper did not pass.');
     console.log(`AYCODE_APPSHOT_PROOF=${JSON.stringify(result)}`);

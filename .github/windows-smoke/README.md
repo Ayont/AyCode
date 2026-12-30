@@ -33,6 +33,11 @@ loaded unchanged from the verified package. Its child receives the same
 environment allowlist; evidence stays in the disposable runner's temporary folder.
 Earlier baselines explicitly report `appShotCapture: false`.
 
+From 9.2.4 the image-only capture must omit the title and native text flag.
+A second capture explicitly requests text from the same synthetic foreground
+window and must return its exact random title. Older packages still have to
+return that title from the original capture.
+
 From 7.4.6 both ZIP and NSIS also exercise the actual Windows renderer: the
 three-step introduction without installation consent, hidden native menu row
 after a language change, project-to-chat navigation (from 7.4.12 through the project's own page), unsent

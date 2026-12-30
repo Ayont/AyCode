@@ -1,6 +1,6 @@
 /**
  * Public-safe packaged AppShot probe. No private source imports or product hooks.
- * Usage: node appshot-probe.mjs <verified-extracted-package> <evidence-directory>
+ * Usage: node appshot-probe.mjs <verified-extracted-package> <evidence-directory> <version>
  * Requires an interactive Windows desktop. A locked/headless session fails closed.
  * The caller MUST verify the release manifest/signature and archive before extraction.
  * This exercises the shipped helper, not the Electron hotkey/composer integration.
@@ -11,9 +11,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { checkShotTitles, usesPrivateTitles } from './appshot-contract.mjs';
 
 assert.equal(process.platform, 'win32', 'This probe requires native Windows.');
-assert.equal(process.argv.length, 4, 'Usage: node appshot-probe.mjs <verified-extracted-package> <evidence-directory>');
+assert.equal(process.argv.length, 5, 'Usage: node appshot-probe.mjs <verified-extracted-package> <evidence-directory> <version>');
+const version = process.argv[4];
+const privateTitles = usesPrivateTitles(version);
 const packageRoot = fs.realpathSync(path.resolve(process.argv[2]));
 const evidence = path.resolve(process.argv[3]);
 const helper = path.join(packageRoot, 'resources', 'app.asar.unpacked', 'dist', 'appshot-windows.ps1');
@@ -24,6 +27,8 @@ const quote = value => `'${value.replaceAll("'", "''")}'`;
 const title = `AppShot synthetic ${randomUUID()}`;
 const shotId = `as-${randomUUID()}`;
 const shotDir = path.join(temporary, shotId);
+const textId = `as-${randomUUID()}`;
+const textDir = path.join(temporary, textId);
 const wrongId = `as-${randomUUID()}`;
 const wrongDir = path.join(temporary, wrongId);
 const selfId = `as-${randomUUID()}`;
@@ -92,13 +97,21 @@ try {
       }
     } finally { $bitmap.Dispose() }
   }
+  # The empty form has no document text. Check its title separately, only with explicit consent and the same foreground PID.
+  $withText = $null
+  ${privateTitles ? `
+  [System.Windows.Forms.Application]::DoEvents()
+  if ([PublicProbeWindow]::GetForegroundWindow() -ne $form.Handle) { throw 'Synthetic fixture lost foreground.' }
+  $optIn = [AyCodeAppShot]::Capture(${quote(textId)}, ${quote(textDir)}, 0, $fixturePid, $true, 1200, 2000)
+  $withText = @{ nativeTextAllowed = $optIn.nativeTextAllowed; title = $optIn.title; mediaType = $optIn.image.mediaType }
+  ` : ''}
   # A different expected process must not receive an image, even with a valid folder.
   $wrong = [AyCodeAppShot]::Capture(${quote(wrongId)}, ${quote(wrongDir)}, 0, ($fixturePid + 1))
   $self = [AyCodeAppShot]::Capture(${quote(selfId)}, ${quote(selfDir)}, $fixturePid, $fixturePid)
   @{
     fixturePid = $fixturePid; foregroundPid = $foregroundPid
     width = $bounds.Right - $bounds.Left; height = $bounds.Bottom - $bounds.Top
-    shot = $shot; pixels = $pixels; wrong = $wrong; self = $self
+    shot = $shot; pixels = $pixels; wrong = $wrong; self = $self; withText = $withText
   } | ConvertTo-Json -Depth 12 -Compress
 } finally { $form.Close(); $form.Dispose() }
 `;
@@ -113,8 +126,7 @@ try {
   fs.writeFileSync(path.join(evidence, 'appshot-probe.json'), JSON.stringify(result, null, 2) + '\n');
   assert.equal(result.fixturePid, result.foregroundPid);
   assert.deepEqual(result.shot.problems, []);
-  assert.equal(result.shot.text, null);
-  assert.equal(result.shot.title, title);
+  checkShotTitles(version, title, result.shot, result.withText);
   assert.equal(result.shot.image?.mediaType, 'image/png');
   assert.equal(result.shot.image.width, result.width);
   assert.equal(result.shot.image.height, result.height);
@@ -134,7 +146,8 @@ try {
   const proof = {
     status: 'passed', helperSha256: createHash('sha256').update(fs.readFileSync(helper)).digest('hex'),
     imageSha256: createHash('sha256').update(png).digest('hex'),
-    checks: ['foreground HWND and PID', 'window-only dimensions', 'two synthetic image colors', 'wrong expected PID rejected', 'owner PID rejected'],
+    checks: ['foreground HWND and PID', 'window-only dimensions', 'two synthetic image colors', 'wrong expected PID rejected', 'owner PID rejected',
+      privateTitles ? 'title absent in image-only mode and verified with text enabled' : 'synthetic window title'],
     scope: 'Shipped Windows helper only; no Electron hotkey, composer, real user window or updater test.',
   };
   fs.writeFileSync(path.join(evidence, 'appshot-proof.json'), JSON.stringify(proof, null, 2) + '\n');
